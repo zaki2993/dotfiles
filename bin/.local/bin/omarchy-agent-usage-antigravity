@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # omarchy:summary=Print the Antigravity usage record as JSON
-# omarchy:args=[--force] [--limits-only]
+# omarchy:args=[--force] [--limits-only] [--add-account <name>] [--remove-account <name>]
 # omarchy:hidden=true
 """Collect Google Antigravity usage into one display-ready JSON record.
 
@@ -16,6 +16,13 @@ quota pool and window (Gemini models / Claude and GPT models, five-hour and
 weekly) without starting a conversation. agy takes several seconds to start,
 so the last good answer is cached and reused for a short while. The agents
 panel only ever reads what this prints.
+
+Extra accounts: agy keeps one token in one keyring slot, so each extra
+account gets its own HOME with the keyring blocked, where agy falls back to a
+token file. `--add-account work` signs it in once and links
+`omarchy-agent-usage-antigravity-work` to this script; run under that name,
+the script prints a limits-only record for that account. Local stats stay in
+the main record, because every account shares the same ~/.gemini.
 """
 
 from __future__ import annotations
@@ -44,6 +51,13 @@ APP_DIRS += sorted(Path.home().glob(".t3/userdata/providers/antigravity/*/antigr
 
 CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "omarchy" / "agents"
 LIMITS_CACHE = CACHE_DIR / "antigravity-limits.json"
+
+COLLECTOR_NAME = "omarchy-agent-usage-antigravity"
+LOCAL_BIN = Path.home() / ".local" / "bin"
+DATA_HOME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+ACCOUNTS_DIR = DATA_HOME / "omarchy" / "agents" / "antigravity-accounts"
+USAGE_DIR = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "omarchy" / "agents" / "usage"
+ACCOUNT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
 # Opening the panel asks for limits every time; agy's cold start is not worth
 # paying more than once a minute or so.
 LIMITS_FRESH_SECONDS = 90
@@ -263,20 +277,20 @@ def parse_usage(output: str) -> list[dict[str, Any]]:
   return limits
 
 
-def read_limits_cache() -> dict[str, Any] | None:
+def read_limits_cache(cache: Path) -> dict[str, Any] | None:
   try:
-    cached = json.loads(LIMITS_CACHE.read_text(encoding="utf-8"))
+    cached = json.loads(cache.read_text(encoding="utf-8"))
   except (OSError, ValueError):
     return None
   return cached if isinstance(cached, dict) and isinstance(cached.get("limits"), list) else None
 
 
-def write_limits_cache(limits: list[dict[str, Any]]) -> None:
+def write_limits_cache(cache: Path, limits: list[dict[str, Any]]) -> None:
   try:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = LIMITS_CACHE.with_suffix(".tmp")
+    tmp = cache.with_suffix(".tmp")
     tmp.write_text(json.dumps({"fetchedAt": time.time(), "limits": limits}), encoding="utf-8")
-    tmp.replace(LIMITS_CACHE)
+    tmp.replace(cache)
   except OSError:
     pass
 
@@ -304,9 +318,9 @@ def online() -> bool:
     return False
 
 
-def fetch_limits(force: bool) -> tuple[list[dict[str, Any]], bool]:
+def fetch_limits(force: bool, cache: Path = LIMITS_CACHE, env: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], bool]:
   """Returns (limits, reached). `reached` is False when agy could not answer."""
-  cached = read_limits_cache()
+  cached = read_limits_cache(cache)
   if cached and not force and time.time() - float(cached.get("fetchedAt") or 0) < LIMITS_FRESH_SECONDS:
     return still_current(cached["limits"]), True
 
@@ -316,18 +330,117 @@ def fetch_limits(force: bool) -> tuple[list[dict[str, Any]], bool]:
       result = subprocess.run(
         [agy, "-p", "/usage", "--print-timeout", f"{USAGE_TIMEOUT_SECONDS - 5}s"],
         capture_output=True, text=True, timeout=USAGE_TIMEOUT_SECONDS,
-        stdin=subprocess.DEVNULL, cwd=str(Path.home()),
+        stdin=subprocess.DEVNULL, cwd=(env or os.environ).get("HOME") or str(Path.home()), env=env,
       )
       limits = parse_usage(result.stdout) if result.returncode == 0 else []
     except (OSError, subprocess.SubprocessError):
       limits = []
     if limits:
-      write_limits_cache(limits)
+      write_limits_cache(cache, limits)
       return limits, True
 
   # agy missing, signed out or offline: keep showing the last answer while
   # its windows are still open.
   return still_current(cached["limits"]) if cached else [], False
+
+
+def account_from_argv0() -> str:
+  """`omarchy-agent-usage-antigravity-work` collects the `work` account."""
+  name = Path(sys.argv[0]).name
+  return name[len(COLLECTOR_NAME) + 1:] if name.startswith(COLLECTOR_NAME + "-") else ""
+
+
+def account_home(name: str) -> Path:
+  return ACCOUNTS_DIR / name
+
+
+def account_env(name: str) -> dict[str, str]:
+  """agy with its own HOME and no keyring stores the token in a file there."""
+  env = dict(os.environ)
+  env["HOME"] = str(account_home(name))
+  env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/nonexistent"
+  # Keep agy's config, data and cache inside the account HOME. Never launch
+  # a browser: under this HOME it would start with an empty profile, and a
+  # signed-out account must not open a sign-in page from the bar.
+  for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "DISPLAY", "WAYLAND_DISPLAY"):
+    env.pop(key, None)
+  env["BROWSER"] = "/bin/false"
+  return env
+
+
+def account_token(name: str) -> dict[str, Any] | None:
+  for path in account_home(name).glob("**/antigravity-oauth-token"):
+    try:
+      token = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+      continue
+    if isinstance(token, dict):
+      return token
+  return None
+
+
+def build_account_record(name: str, force: bool) -> dict[str, Any]:
+  token = account_token(name)
+  signed_in = token is not None
+  if signed_in:
+    limits, reached = fetch_limits(force, CACHE_DIR / f"{AGENT_ID}-{name}-limits.json", account_env(name))
+  else:
+    limits, reached = [], True
+  return {
+    "schemaVersion": 1,
+    "id": f"{AGENT_ID}-{name}",
+    "name": f"{AGENT_NAME} · {name}",
+    "icon": AGENT_ID,
+    "updatedAt": datetime.now(timezone.utc).isoformat(),
+    "ready": signed_in,
+    # Local stats live in the main record: all accounts share ~/.gemini.
+    "hasLocalStats": False,
+    "hasPromptStats": False,
+    "dayUnit": "tokens",
+    "tierLabel": str(token.get("id_token_email") or "Google") if token else "Google",
+    "usageStatusText": "" if signed_in else "Not signed in",
+    "authHelpText": "" if signed_in else f"Run `{COLLECTOR_NAME} --add-account {name}` to sign in.",
+    "limits": limits,
+    # Retry soon only when the network is down; a stale token will not fix itself.
+    "retryAdvised": signed_in and not reached and not online(),
+  }
+
+
+def add_account(name: str) -> int:
+  home = account_home(name)
+  home.mkdir(parents=True, exist_ok=True)
+  print(f"Sign in to the '{name}' Antigravity account: open the link below in your browser.")
+  agy = shutil.which("agy")
+  if not agy:
+    print("agy is not installed.", file=sys.stderr)
+    return 1
+  # Inherit the terminal, so agy can show the sign-in link and read the code.
+  subprocess.run([agy, "-p", "/usage"], cwd=str(home), env=account_env(name))
+  if account_token(name) is None:
+    print(f"No token found in {home}. Sign-in did not finish.", file=sys.stderr)
+    return 1
+  # Prove the background run works now, not when the tab fails to appear.
+  record = build_account_record(name, True)
+  if not record["limits"]:
+    print(f"Signed in as {record['tierLabel']}, but agy returned no limits. Try again.", file=sys.stderr)
+    return 1
+  link = LOCAL_BIN / f"{COLLECTOR_NAME}-{name}"
+  if not link.exists():
+    LOCAL_BIN.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(os.path.realpath(__file__))
+  print(f"Added '{name}' ({record['tierLabel']}, {len(record['limits'])} limits). Refresh the Agents panel to see it.")
+  return 0
+
+
+def remove_account(name: str) -> int:
+  link = LOCAL_BIN / f"{COLLECTOR_NAME}-{name}"
+  if link.is_symlink():
+    link.unlink()
+  for path in (USAGE_DIR / f"{AGENT_ID}-{name}.json", CACHE_DIR / f"{AGENT_ID}-{name}-limits.json"):
+    path.unlink(missing_ok=True)
+  shutil.rmtree(account_home(name), ignore_errors=True)
+  print(f"Removed '{name}'.")
+  return 0
 
 
 def current_model() -> str:
@@ -434,8 +547,20 @@ def main() -> int:
   # the same arguments.
   parser.add_argument("--force", action="store_true")
   parser.add_argument("--limits-only", action="store_true")
+  parser.add_argument("--add-account", metavar="NAME")
+  parser.add_argument("--remove-account", metavar="NAME")
   args = parser.parse_args()
-  json.dump(build_record(args.force), sys.stdout, separators=(",", ":"))
+
+  name = args.add_account or args.remove_account
+  if name is not None:
+    if not ACCOUNT_NAME_RE.match(name) or name.endswith("-patched"):
+      print("Use a short name of lowercase letters, digits and dashes, such as 'work'.", file=sys.stderr)
+      return 2
+    return add_account(name) if args.add_account else remove_account(name)
+
+  account = account_from_argv0()
+  record = build_account_record(account, args.force) if account else build_record(args.force)
+  json.dump(record, sys.stdout, separators=(",", ":"))
   sys.stdout.write("\n")
   return 0
 

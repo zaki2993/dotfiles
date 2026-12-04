@@ -161,3 +161,37 @@ hl.bind("SUPER + ALT + O", hl.dsp.exec_cmd("/home/zakarch/.local/bin/nudge open"
 -- <<< nudge keybinds <<<
 
 hl.bind("CTRL + SHIFT + code:11", hl.dsp.global("com.t3tools.T3Code:capture-window"))
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+-- VNC pass-through: SUPER + F12 sends all keys to the focused window
+hl.bind("SUPER + F12", hl.dsp.submap("passthru"), { description = "Pass all keys to window" })
+hl.define_submap("passthru", function()
+    hl.bind("SUPER + F12", hl.dsp.submap("reset"), { description = "Exit pass-through" })
+end)
+
+
+
+
+
+-- Superwhisper managed shortcuts BEGIN
+dofile("/home/zakarch/.config/superwhisper/shortcuts.lua")
+-- Superwhisper managed shortcuts END

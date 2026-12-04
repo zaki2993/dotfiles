@@ -4,25 +4,32 @@
     "layout": {
       "center": [
         {
-          "id": "omarchy.indicators"
+          "id": "omarchy.indicators",
+          "items": [
+            "ScreenRecording",
+            "Reminder",
+            "NightLight",
+            "Dnd",
+            "StayAwake"
+          ]
         },
         {
           "id": "omarchy.keyboard-layout"
+        },
+        {
+          "id": "zakarch.weather"
+        },
+        {
+          "id": "omarchy.system-update"
+        },
+        {
+          "id": "superwhisper.panel"
         },
         {
           "format": "ddd HH:mm",
           "formatAlt": "d MMMM 'W'ww yyyy",
           "id": "omarchy.clock",
           "verticalFormat": "HH\n—\nmm"
-        },
-        {
-          "id": "zakarch.weather"
-        },
-        {
-          "id": "zakarch.prism"
-        },
-        {
-          "id": "omarchy.system-update"
         }
       ],
       "left": [
@@ -30,28 +37,12 @@
           "id": "omarchy.menu"
         },
         {
-          "id": "zakarch.islands"
+          "id": "omarchy.workspaces"
         }
       ],
       "right": [
         {
           "id": "omarchy.tray"
-        },
-        {
-          "id": "zakarch.moat"
-        },
-        {
-          "id": "zakarch.fight-bell"
-        },
-        {
-          "id": "zakarch.loom"
-        },
-        {
-          "id": "zakarch.notepad"
-        },
-        {
-          "id": "zakarch.space",
-          "showFreeSpace": "Off"
         },
         {
           "id": "zakarch.agents",
@@ -76,11 +67,15 @@
             },
             "opencode": {
               "enabled": true
-            },
-            "pi": {
-              "enabled": false
             }
           }
+        },
+        {
+          "id": "zakarch.notepad"
+        },
+        {
+          "id": "zakarch.space",
+          "showFreeSpace": "Off"
         },
         {
           "id": "zakarch.digital-tomato"
@@ -107,15 +102,17 @@
       ]
     },
     "position": "top",
-    "transparent": false
+    "transparent": true
   },
   "cloneSourceRestores": [
     "zakarch.digital-tomato",
-    "zakarch.reminders"
+    "zakarch.reminders",
+    "zakarch.notifications"
   ],
   "disabledPlugins": [
     "omarchy.digital-tomato",
-    "omarchy.reminders"
+    "omarchy.reminders",
+    "omarchy.notifications"
   ],
   "idle": {
     "lock": 7000,
@@ -136,6 +133,9 @@
     },
     {
       "id": "zaki2993.nudge"
+    },
+    {
+      "id": "zakarch.notifications"
     }
   ],
   "version": 1
